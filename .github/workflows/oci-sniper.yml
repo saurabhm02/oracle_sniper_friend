@@ -7,8 +7,9 @@ name: OCI A1 Sniper
 
 on:
   schedule:
-    # Every 15 min. GitHub cron is best-effort and can start a few minutes late.
-    - cron: "*/15 * * * *"
+    # Backup timer only. Off the busy :00/:15/:30/:45 minutes, where GitHub drops many scheduled runs.
+    # The main loop is the "Queue the next run" step at the bottom.
+    - cron: "7,22,37,52 * * * *"
   workflow_dispatch:
 
 permissions:
@@ -67,3 +68,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh workflow disable oci-sniper.yml --repo "${{ github.repository }}"
+
+      # Keeps trying non-stop: when this run ends without a server, start the next run.
+      # GITHUB_TOKEN may trigger workflow_dispatch. Stops automatically when the script reports
+      # done (server created, already exists, or free limit reached) or when a run fails.
+      - name: Queue the next run (keep trying non-stop)
+        if: success() && steps.snipe.outputs.done != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run oci-sniper.yml --repo "${{ github.repository }}" --ref "${{ github.ref_name }}"
