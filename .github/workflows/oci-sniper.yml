@@ -23,6 +23,8 @@ concurrency:
 jobs:
   snipe:
     runs-on: ubuntu-latest
+    outputs:
+      done: ${{ steps.snipe.outputs.done }}
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
@@ -69,11 +71,20 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: gh workflow disable oci-sniper.yml --repo "${{ github.repository }}"
 
-      # Keeps trying non-stop: when this run ends without a server, start the next run.
-      # GITHUB_TOKEN may trigger workflow_dispatch. Stops automatically when the script reports
-      # done (server created, already exists, or free limit reached) or when a run fails.
-      - name: Queue the next run (keep trying non-stop)
-        if: success() && steps.snipe.outputs.done != 'true'
+  # Keeps trying non-stop: starts the next run when this one ends without a server.
+  # Separate job so it still runs if the snipe job was cancelled or crashed.
+  # Stops for good when the script reports done (server created, already exists, or free limit hit).
+  # To stop the loop yourself: Actions -> OCI A1 Sniper -> "..." -> Disable workflow.
+  requeue:
+    needs: snipe
+    if: ${{ always() && needs.snipe.outputs.done != 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Wait 10 min first if the last run crashed
+        if: ${{ needs.snipe.result == 'failure' }}
+        run: sleep 600
+      - name: Queue the next run
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh workflow run oci-sniper.yml --repo "${{ github.repository }}" --ref "${{ github.ref_name }}"
